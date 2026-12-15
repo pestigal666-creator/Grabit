@@ -42,6 +42,9 @@ export async function POST(req: NextRequest) {
     });
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
+    // Logged server-side only (visible in Vercel's function logs) so the
+    // real yt-dlp error can be diagnosed without exposing it to visitors.
+    console.error("yt-dlp info failed for", url, "\n", message);
     return NextResponse.json(
       {
         error:

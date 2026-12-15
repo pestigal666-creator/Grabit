@@ -5,6 +5,8 @@ import {
   isSupportedUrl,
   getYtDlpBinaryPath,
   getFfmpegBinaryPath,
+  getCommonArgs,
+  ensureYtDlpExecutable,
 } from "@/lib/ytdlp";
 
 export const runtime = "nodejs";
@@ -26,13 +28,17 @@ export async function GET(req: NextRequest) {
   const ytdlpPath = getYtDlpBinaryPath();
   const ffmpegPath = getFfmpegBinaryPath();
 
+  ensureYtDlpExecutable();
+
   const args: string[] = [];
   if (ffmpegPath) args.push("--ffmpeg-location", ffmpegPath);
   args.push(
     "--no-warnings",
     "--no-playlist",
     "--no-check-certificates",
+    "--geo-bypass",
     "--no-part",
+    ...getCommonArgs(),
     "-o",
     "-"
   );
@@ -76,6 +82,7 @@ export async function GET(req: NextRequest) {
       });
       child.on("close", (code) => {
         if (code !== 0) {
+          console.error("yt-dlp download failed for", url, "\n", stderr.slice(-2000));
           try {
             controller.error(new Error(stderr.slice(-800) || `yt-dlp exited with ${code}`));
           } catch {

@@ -27,6 +27,19 @@ export const SUPPORTED_HOSTS = [
   "pin.it",
 ];
 
+// YouTube now requires a "PO token" for its default web clients when the
+// request comes from a server/cloud IP (which is what blocked every lookup
+// here: it got back empty/partial data and we reported that as "couldn't
+// read this video"). These client types don't require that token, so we ask
+// yt-dlp to try them in order and keep formats it would otherwise hide for
+// missing a token — trading a little playback certainty for success.
+const YOUTUBE_EXTRACTOR_ARGS =
+  "youtube:player_client=default,android_vr,tv,web_embedded;formats=missing_pot";
+
+function buildCommonArgs(): string[] {
+  return ["--extractor-args", YOUTUBE_EXTRACTOR_ARGS];
+}
+
 export function isSupportedUrl(url: string): boolean {
   try {
     const { hostname } = new URL(url);
@@ -59,8 +72,20 @@ export interface VideoInfo {
   formats: VideoFormat[];
 }
 
+// Vercel's build step sometimes repackages the function bundle in a way
+// that drops the executable bit from the fetched binary, which makes every
+// spawn fail with EACCES. Re-apply it defensively right before each run.
+function ensureExecutable() {
+  try {
+    fs.chmodSync(YTDLP_PATH, 0o755);
+  } catch {
+    // ignore — if the file is missing, the spawn below will surface that
+  }
+}
+
 function runYtDlp(args: string[]): Promise<{ stdout: string; stderr: string }> {
   return new Promise((resolve, reject) => {
+    ensureExecutable();
     const ffmpegPath = getFfmpegPath();
     const fullArgs = ffmpegPath
       ? ["--ffmpeg-location", ffmpegPath, ...args]
@@ -90,6 +115,8 @@ export async function getVideoInfo(url: string): Promise<VideoInfo> {
     "--no-warnings",
     "--no-playlist",
     "--no-check-certificates",
+    "--geo-bypass",
+    ...buildCommonArgs(),
     url,
   ]);
 
@@ -153,6 +180,14 @@ export function curateFormats(info: VideoInfo) {
 
 export function getYtDlpBinaryPath() {
   return YTDLP_PATH;
+}
+
+export function getCommonArgs(): string[] {
+  return buildCommonArgs();
+}
+
+export function ensureYtDlpExecutable() {
+  ensureExecutable();
 }
 
 export function getFfmpegBinaryPath() {
