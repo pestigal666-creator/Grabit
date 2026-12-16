@@ -7,7 +7,13 @@ const https = require("https");
 
 const BIN_DIR = path.join(__dirname, "..", "bin");
 const BIN_PATH = path.join(BIN_DIR, "yt-dlp");
-const URL = "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp";
+// IMPORTANT: the plain "yt-dlp" release asset is a Python zipapp — it needs a
+// system Python interpreter to run, which Vercel's Node.js functions don't
+// have ("env: 'python3': No such file or directory"), so it silently failed
+// on every single link. "yt-dlp_linux" is the real standalone binary (Python
+// bundled in), which is what actually runs on Vercel.
+const URL =
+  "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp_linux";
 
 function download(url, dest, redirects = 0) {
   return new Promise((resolve, reject) => {
