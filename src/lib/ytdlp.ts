@@ -36,8 +36,39 @@ export const SUPPORTED_HOSTS = [
 const YOUTUBE_EXTRACTOR_ARGS =
   "youtube:player_client=default,android_vr,tv,web_embedded;formats=missing_pot";
 
+// YouTube has started outright demanding a signed-in session ("Sign in to
+// confirm you're not a bot") for requests coming from cloud/datacenter IPs
+// like Vercel's — no combination of player clients gets around that by
+// itself anymore. The real fix is to give yt-dlp cookies from a logged-in
+// YouTube account. We accept those as a base64-encoded Netscape cookies.txt
+// in the YTDLP_COOKIES_B64 env var (set it in the Vercel project's
+// Environment Variables) and write it to a temp file for yt-dlp to use.
+let cachedCookiesPath: string | null | undefined;
+
+function getCookiesFilePath(): string | null {
+  if (cachedCookiesPath !== undefined) return cachedCookiesPath;
+
+  const b64 = process.env.YTDLP_COOKIES_B64;
+  if (!b64) {
+    cachedCookiesPath = null;
+    return cachedCookiesPath;
+  }
+
+  try {
+    const dest = path.join("/tmp", "yt-dlp-cookies.txt");
+    fs.writeFileSync(dest, Buffer.from(b64, "base64"));
+    cachedCookiesPath = dest;
+  } catch {
+    cachedCookiesPath = null;
+  }
+  return cachedCookiesPath;
+}
+
 function buildCommonArgs(): string[] {
-  return ["--extractor-args", YOUTUBE_EXTRACTOR_ARGS];
+  const args = ["--extractor-args", YOUTUBE_EXTRACTOR_ARGS];
+  const cookiesPath = getCookiesFilePath();
+  if (cookiesPath) args.push("--cookies", cookiesPath);
+  return args;
 }
 
 export function isSupportedUrl(url: string): boolean {
