@@ -1,5 +1,9 @@
 import { NextRequest } from "next/server";
 import { spawn } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import crypto from "node:crypto";
 import sanitize from "sanitize-filename";
 import {
   isSupportedUrl,
@@ -12,6 +16,15 @@ import {
 export const runtime = "nodejs";
 export const maxDuration = 300;
 
+// HTTP header values must be Latin-1/ASCII — a title with emoji or other
+// non-Latin1 characters (common on TikTok/Instagram/etc.) throws when it
+// lands in a raw Content-Disposition header and kills the whole response.
+// Keep a safe ASCII fallback for "filename=" and carry the real title via
+// the RFC 5987 "filename*=" extension, which every modern browser reads.
+function asciiSafe(name: string) {
+  return name.replace(/[^\x20-\x7e]/g, "").trim();
+}
+
 export async function GET(req: NextRequest) {
   const { searchParams } = new URL(req.url);
   const url = searchParams.get("url");
@@ -23,7 +36,8 @@ export async function GET(req: NextRequest) {
     return new Response("Invalid or unsupported URL.", { status: 400 });
   }
 
-  const filename = sanitize(titleParam).slice(0, 80) || "download";
+  const rawFilename = sanitize(titleParam).slice(0, 80) || "download";
+  const asciiFilename = asciiSafe(rawFilename) || "download";
   const ext = kind === "audio" ? "mp3" : "mp4";
   const ytdlpPath = getYtDlpBinaryPath();
   const ffmpegPath = getFfmpegBinaryPath();
@@ -51,7 +65,26 @@ export async function GET(req: NextRequest) {
 
   args.push(url);
 
-  const child = spawn(ytdlpPath, args, { windowsHide: true });
+  // The bundled yt-dlp binary is a PyInstaller "onefile" build: every launch
+  // unpacks itself into a temp directory. On Vercel, concurrent requests can
+  // land on the same warm instance and race over that shared extraction
+  // directory, corrupting it ("Could not create temporary directory" /
+  // "decompression resulted in return code -1"). Giving each run its own
+  // private TMPDIR avoids the collision.
+  const runTmpDir = fs.mkdtempSync(
+    path.join(os.tmpdir(), `ytdlp-${crypto.randomUUID()}-`)
+  );
+
+  const child = spawn(ytdlpPath, args, {
+    windowsHide: true,
+    env: { ...process.env, TMPDIR: runTmpDir },
+  });
+
+  const cleanupTmp = () => {
+    fs.rm(runTmpDir, { recursive: true, force: true }, () => {});
+  };
+  child.on("close", cleanupTmp);
+  child.on("error", cleanupTmp);
 
   const stream = new ReadableStream({
     start(controller) {
@@ -99,7 +132,9 @@ export async function GET(req: NextRequest) {
   return new Response(stream, {
     headers: {
       "Content-Type": kind === "audio" ? "audio/mpeg" : "video/mp4",
-      "Content-Disposition": `attachment; filename="${filename}.${ext}"`,
+      "Content-Disposition": `attachment; filename="${asciiFilename}.${ext}"; filename*=UTF-8''${encodeURIComponent(
+        rawFilename
+      )}.${ext}`,
       "Cache-Control": "no-store",
     },
   });

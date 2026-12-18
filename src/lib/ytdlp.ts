@@ -1,6 +1,8 @@
 import { spawn } from "node:child_process";
 import path from "node:path";
 import fs from "node:fs";
+import os from "node:os";
+import crypto from "node:crypto";
 
 // Path to the bundled standalone yt-dlp binary.
 const YTDLP_PATH = path.join(process.cwd(), "bin", "yt-dlp");
@@ -122,8 +124,20 @@ function runYtDlp(args: string[]): Promise<{ stdout: string; stderr: string }> {
       ? ["--ffmpeg-location", ffmpegPath, ...args]
       : args;
 
+    // The bundled yt-dlp binary is a PyInstaller "onefile" build that
+    // unpacks itself into a temp dir on every launch. Concurrent requests
+    // on the same warm Vercel instance can race over a shared extraction
+    // dir and corrupt it, so give every run its own private TMPDIR.
+    const runTmpDir = fs.mkdtempSync(
+      path.join(os.tmpdir(), `ytdlp-${crypto.randomUUID()}-`)
+    );
+    const cleanupTmp = () => {
+      fs.rm(runTmpDir, { recursive: true, force: true }, () => {});
+    };
+
     const child = spawn(YTDLP_PATH, fullArgs, {
       windowsHide: true,
+      env: { ...process.env, TMPDIR: runTmpDir },
     });
 
     let stdout = "";
@@ -131,8 +145,12 @@ function runYtDlp(args: string[]): Promise<{ stdout: string; stderr: string }> {
     child.stdout.on("data", (d) => (stdout += d.toString()));
     child.stderr.on("data", (d) => (stderr += d.toString()));
 
-    child.on("error", reject);
+    child.on("error", (err) => {
+      cleanupTmp();
+      reject(err);
+    });
     child.on("close", (code) => {
+      cleanupTmp();
       if (code === 0) resolve({ stdout, stderr });
       else reject(new Error(stderr || `yt-dlp exited with code ${code}`));
     });
