@@ -77,6 +77,14 @@ export async function GET(req: NextRequest) {
 
   const child = spawn(ytdlpPath, args, {
     windowsHide: true,
+    // HLS/m3u8 sources (common on Pinterest and some Instagram/Facebook
+    // videos) can't be piped straight to stdout: yt-dlp writes each
+    // fragment to a temp file ("--Frag1", "--Frag2", ...) in its current
+    // working directory before merging them. Vercel's deployment bundle is
+    // read-only, so those writes failed with "Read-only file system" and
+    // the download silently produced an empty file. Running yt-dlp with
+    // our writable per-request temp dir as its cwd fixes that.
+    cwd: runTmpDir,
     env: { ...process.env, TMPDIR: runTmpDir },
   });
 
