@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import Link from "next/link";
 import {
   YouTubeMark,
   TikTokMark,
@@ -217,6 +218,13 @@ export default function Home() {
           save, and respect each platform&apos;s terms and the creator&apos;s
           rights.
         </p>
+
+        <Link
+          href="/blog/how-to-download-videos"
+          className="mt-4 text-[0.8125rem] text-text-muted underline-offset-2 transition-colors hover:text-accent hover:underline"
+        >
+          How to download videos — full guide
+        </Link>
       </main>
     </div>
   );
