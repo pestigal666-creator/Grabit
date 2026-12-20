@@ -219,12 +219,20 @@ export default function Home() {
           rights.
         </p>
 
-        <Link
-          href="/blog/how-to-download-videos"
-          className="mt-4 text-[0.8125rem] text-text-muted underline-offset-2 transition-colors hover:text-accent hover:underline"
-        >
-          How to download videos — full guide
-        </Link>
+        <div className="mt-4 flex flex-wrap items-center justify-center gap-x-4 gap-y-1">
+          <Link
+            href="/blog/how-to-download-videos"
+            className="text-[0.8125rem] text-text-muted underline-offset-2 transition-colors hover:text-accent hover:underline"
+          >
+            How to download videos — full guide
+          </Link>
+          <Link
+            href="/blog/instagram-video-downloader"
+            className="text-[0.8125rem] text-text-muted underline-offset-2 transition-colors hover:text-accent hover:underline"
+          >
+            Instagram video downloader guide
+          </Link>
+        </div>
       </main>
     </div>
   );
