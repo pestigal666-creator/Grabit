@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import Link from "next/link";
+import { GrabitLogo } from "./logo";
 import {
   YouTubeMark,
   TikTokMark,
@@ -93,18 +94,8 @@ export default function Home() {
     <div className="flex flex-1 flex-col bg-bg">
       <main className="mx-auto flex w-full max-w-[640px] flex-1 flex-col items-center px-6 py-20 sm:py-28">
         <div className="mb-10 flex items-center gap-2.5">
-          <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-accent-soft">
-            <svg viewBox="0 0 24 24" fill="none" className="h-[18px] w-[18px] text-accent">
-              <path
-                d="M12 4v11m0 0 4-4m-4 4-4-4M5 18.5h14"
-                stroke="currentColor"
-                strokeWidth="1.8"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              />
-            </svg>
-          </div>
-          <span className="font-display text-[1.05rem] font-semibold tracking-tight text-text">
+          <GrabitLogo className="h-9 w-9 shrink-0" />
+          <span className="font-display text-[1.1rem] font-semibold tracking-tight text-text">
             Grabit
           </span>
         </div>

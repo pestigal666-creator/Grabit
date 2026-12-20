@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { GrabitLogo } from "../../logo";
 
 const SITE_URL = "https://bitgub-for-you-downloader-5a6s.vercel.app";
 
@@ -67,6 +68,15 @@ export default function HowToDownloadVideosArticle() {
         dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }}
       />
       <main className="mx-auto w-full max-w-[720px] px-6 py-16 sm:py-20">
+        <Link
+          href="/"
+          className="mb-6 flex w-fit items-center gap-2"
+        >
+          <GrabitLogo className="h-7 w-7 shrink-0" />
+          <span className="font-display text-[0.95rem] font-semibold tracking-tight text-text">
+            Grabit
+          </span>
+        </Link>
         <Link
           href="/"
           className="text-[0.875rem] text-text-muted transition-colors hover:text-accent"
