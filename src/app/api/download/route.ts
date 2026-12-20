@@ -60,7 +60,27 @@ export async function GET(req: NextRequest) {
   if (kind === "audio") {
     args.push("-x", "--audio-format", "mp3", "-f", "bestaudio/best");
   } else {
-    args.push("-f", selector, "--merge-output-format", "mp4");
+    // Instagram (and other) sources often come as separate video+audio
+    // streams that ffmpeg has to merge/remux into mp4. Normally ffmpeg
+    // writes a single "moov" atom with the final duration up front, which
+    // works for seekable output files but not for a live, non-seekable
+    // stdout pipe — it can only guess the duration before the merge is
+    // done, so players end up showing a wildly wrong (often huge) length.
+    // Forcing fragmented MP4 (empty_moov + per-fragment timing) fixes this
+    // for a streamed pipe: the player gets correct, incremental timing
+    // instead of one bogus upfront duration value.
+    args.push(
+      "-f",
+      selector,
+      "--merge-output-format",
+      "mp4",
+      "--postprocessor-args",
+      "Merger+ffmpeg_o:-movflags frag_keyframe+empty_moov",
+      "--postprocessor-args",
+      "VideoRemuxer+ffmpeg_o:-movflags frag_keyframe+empty_moov",
+      "--postprocessor-args",
+      "VideoConvertor+ffmpeg_o:-movflags frag_keyframe+empty_moov"
+    );
   }
 
   args.push(url);
