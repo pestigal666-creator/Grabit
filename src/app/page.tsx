@@ -223,6 +223,12 @@ export default function Home() {
           >
             Instagram video downloader guide
           </Link>
+          <Link
+            href="/blog/pinterest-video-downloader"
+            className="text-[0.8125rem] text-text-muted underline-offset-2 transition-colors hover:text-accent hover:underline"
+          >
+            Pinterest video downloader guide
+          </Link>
         </div>
       </main>
     </div>
