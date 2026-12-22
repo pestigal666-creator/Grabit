@@ -1,5 +1,6 @@
 import { NextRequest } from "next/server";
 import { spawn } from "node:child_process";
+import { Readable } from "node:stream";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -44,6 +45,20 @@ export async function GET(req: NextRequest) {
 
   ensureYtDlpExecutable();
 
+  // yt-dlp merges/remuxes/transcodes with ffmpeg for most multi-stream
+  // sources (Instagram, etc.). When the output goes straight to a pipe
+  // ("-o -"), ffmpeg can't seek back to finalize the mp4 header once it
+  // knows the real length, and the OS/HTTP layer never learns a final byte
+  // count either — so the browser shows no file size, and the finished
+  // video's duration/length metadata comes out wrong. Downloading to a real
+  // file on disk first (then streaming that finished file, with a correct
+  // Content-Length) fixes both: ffmpeg writes a proper, correctly-timed
+  // container, and we know the exact size before responding.
+  const runTmpDir = fs.mkdtempSync(
+    path.join(os.tmpdir(), `ytdlp-${crypto.randomUUID()}-`)
+  );
+  const outputPath = path.join(runTmpDir, `output.${ext}`);
+
   const args: string[] = [];
   if (ffmpegPath) args.push("--ffmpeg-location", ffmpegPath);
   args.push(
@@ -54,116 +69,83 @@ export async function GET(req: NextRequest) {
     "--no-part",
     ...getCommonArgs(),
     "-o",
-    "-"
+    outputPath
   );
 
   if (kind === "audio") {
     args.push("-x", "--audio-format", "mp3", "-f", "bestaudio/best");
   } else {
-    // Instagram (and other) sources often come as separate video+audio
-    // streams that ffmpeg has to merge/remux into mp4. Normally ffmpeg
-    // writes a single "moov" atom with the final duration up front, which
-    // works for seekable output files but not for a live, non-seekable
-    // stdout pipe — it can only guess the duration before the merge is
-    // done, so players end up showing a wildly wrong (often huge) length.
-    // Forcing fragmented MP4 (empty_moov + per-fragment timing) fixes this
-    // for a streamed pipe: the player gets correct, incremental timing
-    // instead of one bogus upfront duration value.
-    args.push(
-      "-f",
-      selector,
-      "--merge-output-format",
-      "mp4",
-      "--postprocessor-args",
-      "Merger+ffmpeg_o:-movflags frag_keyframe+empty_moov",
-      "--postprocessor-args",
-      "VideoRemuxer+ffmpeg_o:-movflags frag_keyframe+empty_moov",
-      "--postprocessor-args",
-      "VideoConvertor+ffmpeg_o:-movflags frag_keyframe+empty_moov"
-    );
+    args.push("-f", selector, "--merge-output-format", "mp4");
   }
 
   args.push(url);
 
-  // The bundled yt-dlp binary is a PyInstaller "onefile" build: every launch
-  // unpacks itself into a temp directory. On Vercel, concurrent requests can
-  // land on the same warm instance and race over that shared extraction
-  // directory, corrupting it ("Could not create temporary directory" /
-  // "decompression resulted in return code -1"). Giving each run its own
-  // private TMPDIR avoids the collision.
-  const runTmpDir = fs.mkdtempSync(
-    path.join(os.tmpdir(), `ytdlp-${crypto.randomUUID()}-`)
-  );
-
-  const child = spawn(ytdlpPath, args, {
-    windowsHide: true,
-    // HLS/m3u8 sources (common on Pinterest and some Instagram/Facebook
-    // videos) can't be piped straight to stdout: yt-dlp writes each
-    // fragment to a temp file ("--Frag1", "--Frag2", ...) in its current
-    // working directory before merging them. Vercel's deployment bundle is
-    // read-only, so those writes failed with "Read-only file system" and
-    // the download silently produced an empty file. Running yt-dlp with
-    // our writable per-request temp dir as its cwd fixes that.
-    cwd: runTmpDir,
-    env: { ...process.env, TMPDIR: runTmpDir },
-  });
-
   const cleanupTmp = () => {
     fs.rm(runTmpDir, { recursive: true, force: true }, () => {});
   };
-  child.on("close", cleanupTmp);
-  child.on("error", cleanupTmp);
 
-  const stream = new ReadableStream({
-    start(controller) {
-      child.stdout.on("data", (chunk) => {
-        try {
-          controller.enqueue(new Uint8Array(chunk));
-        } catch {
-          // controller may already be closed if client disconnected
-        }
+  try {
+    const stderr = await new Promise<string>((resolve, reject) => {
+      // The bundled yt-dlp binary is a PyInstaller "onefile" build: every
+      // launch unpacks itself into a temp directory. On Vercel, concurrent
+      // requests can land on the same warm instance and race over that
+      // shared extraction directory, corrupting it ("Could not create
+      // temporary directory" / "decompression resulted in return code
+      // -1"). Giving each run its own private TMPDIR avoids the collision.
+      // Running with our writable per-request dir as cwd also fixes HLS/
+      // m3u8 sources (Pinterest, some Instagram/Facebook videos), which
+      // write fragment temp files ("--Frag1", ...) to the current working
+      // directory — the read-only Vercel bundle dir otherwise.
+      const child = spawn(ytdlpPath, args, {
+        windowsHide: true,
+        cwd: runTmpDir,
+        env: { ...process.env, TMPDIR: runTmpDir },
       });
-      child.stdout.on("end", () => {
-        try {
-          controller.close();
-        } catch {
-          /* already closed */
-        }
-      });
-      child.on("error", (err) => {
-        try {
-          controller.error(err);
-        } catch {
-          /* ignore */
-        }
-      });
-      let stderr = "";
+
+      let stderrBuf = "";
       child.stderr.on("data", (d) => {
-        stderr += d.toString();
+        stderrBuf += d.toString();
       });
+      child.on("error", reject);
       child.on("close", (code) => {
-        if (code !== 0) {
-          console.error("yt-dlp download failed for", url, "\n", stderr.slice(-2000));
-          try {
-            controller.error(new Error(stderr.slice(-800) || `yt-dlp exited with ${code}`));
-          } catch {
-            /* stream likely already closed */
-          }
-        }
+        if (code === 0) resolve(stderrBuf);
+        else reject(new Error(stderrBuf.slice(-1500) || `yt-dlp exited with ${code}`));
       });
-    },
-    cancel() {
-      child.kill("SIGKILL");
-    },
-  });
+    });
 
-  return new Response(stream, {
-    headers: {
-      "Content-Type": kind === "audio" ? "audio/mpeg" : "video/mp4",
-      "Content-Disposition": `attachment; filename="${asciiFilename}.${ext}"; filename*=UTF-8''${encodeURIComponent(
-        rawFilename
-      )}.${ext}`,
-      "Cache-Control": "no-store",
-    },
-  });
+    if (stderr) {
+      // Non-fatal warnings (yt-dlp exits 0 but still logs them) are useful
+      // for diagnosing platform-specific quirks from Vercel's logs.
+      console.log("yt-dlp download warnings for", url, "\n", stderr.slice(-1000));
+    }
+
+    const stat = await fs.promises.stat(outputPath);
+    const nodeStream = fs.createReadStream(outputPath);
+    nodeStream.on("close", cleanupTmp);
+    nodeStream.on("error", cleanupTmp);
+
+    const webStream = Readable.toWeb(
+      nodeStream
+    ) as unknown as ReadableStream<Uint8Array>;
+
+    return new Response(webStream, {
+      headers: {
+        "Content-Type": kind === "audio" ? "audio/mpeg" : "video/mp4",
+        "Content-Length": String(stat.size),
+        "Content-Disposition": `attachment; filename="${asciiFilename}.${ext}"; filename*=UTF-8''${encodeURIComponent(
+          rawFilename
+        )}.${ext}`,
+        "Cache-Control": "no-store",
+        "Accept-Ranges": "none",
+      },
+    });
+  } catch (err) {
+    cleanupTmp();
+    const message = err instanceof Error ? err.message : String(err);
+    console.error("yt-dlp download failed for", url, "\n", message.slice(-2000));
+    return new Response(
+      "Couldn't download this video. It may be private, age-restricted, or no longer available.",
+      { status: 502 }
+    );
+  }
 }
