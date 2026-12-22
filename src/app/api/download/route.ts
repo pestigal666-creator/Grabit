@@ -57,7 +57,14 @@ export async function GET(req: NextRequest) {
   const runTmpDir = fs.mkdtempSync(
     path.join(os.tmpdir(), `ytdlp-${crypto.randomUUID()}-`)
   );
-  const outputPath = path.join(runTmpDir, `output.${ext}`);
+  // Let yt-dlp pick the real final extension itself (via %(ext)s) rather
+  // than forcing a literal "output.mp4"/"output.mp3": yt-dlp can rename the
+  // finished file to whatever extension actually matches its container
+  // (e.g. a merge/remux that can't land in the requested container), and a
+  // mismatched literal name then leaves nothing at the path we expected —
+  // the download silently "succeeds" (exit code 0) with an ENOENT when we
+  // go to read it back. We find the actual file afterward instead.
+  const outputTemplate = path.join(runTmpDir, "output.%(ext)s");
 
   const args: string[] = [];
   if (ffmpegPath) args.push("--ffmpeg-location", ffmpegPath);
@@ -69,7 +76,7 @@ export async function GET(req: NextRequest) {
     "--no-part",
     ...getCommonArgs(),
     "-o",
-    outputPath
+    outputTemplate
   );
 
   if (kind === "audio") {
@@ -119,6 +126,16 @@ export async function GET(req: NextRequest) {
       console.log("yt-dlp download warnings for", url, "\n", stderr.slice(-1000));
     }
 
+    const dirEntries = await fs.promises.readdir(runTmpDir);
+    const producedName = dirEntries.find((name) => name.startsWith("output."));
+    if (!producedName) {
+      throw new Error(
+        `yt-dlp exited successfully but produced no output file (found: ${dirEntries.join(", ") || "<empty dir>"})`
+      );
+    }
+    const outputPath = path.join(runTmpDir, producedName);
+    const actualExt = producedName.slice("output.".length) || ext;
+
     const stat = await fs.promises.stat(outputPath);
     const nodeStream = fs.createReadStream(outputPath);
     nodeStream.on("close", cleanupTmp);
@@ -132,9 +149,9 @@ export async function GET(req: NextRequest) {
       headers: {
         "Content-Type": kind === "audio" ? "audio/mpeg" : "video/mp4",
         "Content-Length": String(stat.size),
-        "Content-Disposition": `attachment; filename="${asciiFilename}.${ext}"; filename*=UTF-8''${encodeURIComponent(
+        "Content-Disposition": `attachment; filename="${asciiFilename}.${actualExt}"; filename*=UTF-8''${encodeURIComponent(
           rawFilename
-        )}.${ext}`,
+        )}.${actualExt}`,
         "Cache-Control": "no-store",
         "Accept-Ranges": "none",
       },
